@@ -17,13 +17,13 @@ class GraphEdgeMFG_Trainer:
         self.optimizer = optim.Adam(self.leader_nets.parameters(), lr=leader_lr)
         
         # Precompute base theta as an edge matrix layout: (K, N, 1) -> expands to (K, N, N)
-        self.base_thetas = - torch.zeros((self.env.K, self.env.N, self.env.N), dtype=torch.float32, device=env.device)
-        self.base_thetas[0,4,2] = -1.1250
-        self.base_thetas[0,5,3] = -1.1250
+        self.base_thetas = torch.zeros((self.env.K, self.env.N, self.env.N), dtype=torch.float32, device=env.device)
+        self.base_thetas[0,1,3] = -1.1250
+        self.base_thetas[0,0,2] = -1.1250
 
         for k in range(self.env.K):
             sink_idx = self.env.groups[k]["sink"]
-            self.base_thetas[k, sink_idx, sink_idx] = env.N  # No congestion cost at the sink
+            self.base_thetas[k, sink_idx, sink_idx] = 0.0  # No congestion cost at the sink
 
     def _prepare_input(self, E_total_edges):
         """Construct structural feature blocks for graph nodes."""
