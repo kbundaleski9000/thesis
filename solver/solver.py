@@ -26,7 +26,12 @@ class PMFG_OMD_Solver_MultiGroup:
 
         # Logits: (H, rows, cols, actions)
         self.zeta = torch.zeros(
-            (H, env.rows, env.cols, self.num_actions), device=self.device
+            (T+1, H, env.rows, env.cols, self.num_actions), device=self.device
+        )
+
+    def reset_zetas(self):
+        self.zeta = torch.zeros(
+            (self.T+1, self.H, self.env.rows, self.env.cols, self.num_actions), device=self.device
         )
 
     def get_policy(self, zeta):
@@ -45,19 +50,32 @@ class PMFG_OMD_Solver_MultiGroup:
         rows_idx = torch.arange(self.env.rows, device=self.device).view(-1, 1)
         cols_idx = torch.arange(self.env.cols, device=self.device).view( 1,-1)
 
+        # Precompute target coordinates once
+        target_coords = []
+        for a in range(self.num_actions):
+            nr = (rows_idx + self.env.dr[a]).clamp(0, self.env.rows - 1)
+            nc = (cols_idx + self.env.dc[a]).clamp(0, self.env.cols - 1)
+            mask = self.env.obstacles[nr, nc]
+            nr = torch.where(mask, rows_idx, nr)
+            nc = torch.where(mask, cols_idx, nc)
+            target_coords.append((nr, nc))
+
         for h in range(self.H - 1):
             next_L = torch.zeros_like(L_h)
             for a in range(self.num_actions):
-                nr = (rows_idx + self.env.dr[a]).clamp(0, self.env.rows - 1)
-                nc = (cols_idx + self.env.dc[a]).clamp(0, self.env.cols - 1)
-                mask = self.env.obstacles[nr, nc]
-                nr = torch.where(mask, rows_idx, nr)
-                nc = torch.where(mask, cols_idx, nc)
-
+                nr, nc = target_coords[a]
                 mass_move = all_L[h] * policy[h, :, :, a]
-                next_L = next_L.index_put(
-                    (nr.flatten(), nc.flatten()), mass_move.flatten(), accumulate=True
-                )
+                
+                # Convert 2D grid positions to flat 1D indices
+                flat_targets = nr * self.env.cols + nc
+                
+                # Use .scatter_add() which preserves gradients in PyTorch's autograd
+                next_L = next_L.view(-1).scatter_add(
+                    dim=0, 
+                    index=flat_targets.flatten(), 
+                    src=mass_move.flatten()
+                ).view(self.env.rows, self.env.cols)
+                
             all_L.append(next_L)
 
         return torch.stack(all_L)   # (H, rows, cols)
@@ -124,7 +142,8 @@ def solve_multigroup(solvers, theta_list):
         solver.zeta = solver.zeta.detach().requires_grad_(True)
 
     # Initialise policies from current zetas
-    policies = [s.get_policy(s.zeta) for s in solvers]
+    policies = [s.get_policy(s.zeta[0]) for s in solvers]
+    zeta_histories = [[solver.zeta[0]] for solver in solvers]
 
     T = solvers[0].T
     for t in range(T):
@@ -133,20 +152,38 @@ def solve_multigroup(solvers, theta_list):
                    for k, s in enumerate(solvers)]
         L_total = torch.stack(flows).sum(dim=0)   # (H, rows, cols)
 
-        # Backward + OMD update for each group
-        new_policies = []
+
         for k, solver in enumerate(solvers):
             q = solver.compute_q_values(
                 flows[k], L_total, policies[k], theta_list[k]
             )
-            solver.zeta = (
-                (1 - solver.eta * solver.tau) * solver.zeta + solver.eta * q
-            )
-            new_policies.append(solver.get_policy(solver.zeta))
-        policies = new_policies
+
+            # 2. Compute the NEXT zeta out-of-place
+            # Use the last item in our history list (-1) instead of indexing solver.zeta[t]
+            next_zeta = (1 - solver.eta * solver.tau) * zeta_histories[k][-1] + solver.eta * q
+            
+            # Append it to our tracking list
+            zeta_histories[k].append(next_zeta)
+
+        """
+        if torch.any(q.abs() > 10):
+                print(f"\n[WARNING] q-values out of bounds at step t={t}, solver {k}!")
+                print(f"Min q: {q.min().item():.4f} | Max q: {q.max().item():.4f}")
+                print("Full q-tensor:\n", q)
+            # ────────────────────────────
+        """
+
+        policies = [s.get_policy(zeta_histories[k][-1]) for k, s in enumerate(solvers)]
+    
+    for k, solver in enumerate(solvers):
+        solver.zeta = torch.stack(zeta_histories[k], dim=0)
 
     # Final flows with converged policies
     flows   = [s.compute_population_flow(policies[k])
                for k, s in enumerate(solvers)]
     L_total = torch.stack(flows).sum(dim=0)
-    return policies, flows, L_total
+
+    # Stack zetas from all solvers along a new first dimension (K)
+    all_zetas = torch.stack([solver.zeta for solver in solvers], dim=0)
+    
+    return policies, flows, L_total, all_zetas

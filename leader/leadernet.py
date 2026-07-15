@@ -1,37 +1,40 @@
 import torch
 import torch.nn as nn
 
+import torch
+import torch.nn as nn
+
 class LeaderIncentiveNet(nn.Module):
     """
-    Single shared CNN that produces theta maps for ALL K groups simultaneously.
-    Input: (1, 3*K, rows, cols) — [obstacles, sink_k, source_k] for each k stacked
-    Output: (K, rows, cols) — one incentive map per group with its spatial mean injected
+    Single shared CNN that produces a SINGLE theta map applied to all K groups.
+    Input:  (B, 3*K, rows, cols) — usually B=1
+    Output: (rows, cols) — a single shared incentive map
     """
     def __init__(self, rows, cols, K):
         super().__init__()
         self.K = K
+        self.rows = rows
+        self.cols = cols
         
         self.feature_extractor = nn.Sequential(
             nn.Conv2d(3 * K, 16, kernel_size=3, padding=1), nn.ReLU(),
             nn.Conv2d(16,    16, kernel_size=3, padding=1), nn.ReLU()
         )
         
-        self.final_conv = nn.Conv2d(16, K, kernel_size=1)
+        # Kept at 1 channel output
+        self.final_conv = nn.Conv2d(16, 1, kernel_size=1)
         self.activation = nn.Sigmoid()
 
-    def forward(self, x):   # x: (1, 3*K, rows, cols)
-        features = self.feature_extractor(x)
-        out = self.final_conv(features) # Shape: (1, K, rows, cols)
+    def forward(self, x):   
+        # x shape: (B, 3*K, rows, cols) — e.g., (1, 6, 4, 4)
         
-        # 1. Apply Sigmoid first
-        out = self.activation(out)
+        features = self.feature_extractor(x)  # Shape: (B, 16, rows, cols)
+        out = self.final_conv(features)       # Shape: (B, 1, rows, cols)
+        out = self.activation(out)            # Shape: (B, 1, rows, cols)
         
-        # 2. Calculate the mean across rows (dim=2) and cols (dim=3)
-        # keepdim=True leaves the shape as (1, K, 1, 1)
-        spatial_mean = torch.mean(out, dim=(2, 3), keepdim=True)
+        # Negate the incentive values
+        negated_out = -out
         
-        # 3. Add the spatial mean to every grid cell within its respective group
-        out = out - spatial_mean
-        
-        # Return negated output flattened to (K, rows, cols)
-        return -out.squeeze(0)
+        # Reshape to 2D grid: (rows, cols)
+        # We use .view() or .reshape() on the spatial dimensions dynamically
+        return negated_out.view(self.rows, self.cols)
