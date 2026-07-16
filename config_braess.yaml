@@ -13,14 +13,14 @@ groups:
     label: "Group 1"
 
 solver:
-  eta: 10
-  tau: 0.01
+  eta: 0.1
+  tau: 0.1
   T: 50
   alpha: 1.0
   H: 7
 
 trainer:
-  leader_lr: 0.02
+  leader_lr: 0.1
   num_epochs: 60
   leader_loss_objective: "social_optimum"  # or "congestion_minimization"
 

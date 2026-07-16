@@ -53,7 +53,7 @@ def plot_losses(loss_dict, title="Leader Loss Over Training", xlabel="Training S
     plt.tight_layout()
     plt.show()
 
-def plot_losses_line(loss_dict, title="Loss Over Training", xlabel="Training Step", ylabel="Loss"):
+def plot_losses_line(loss_dict, title="Followers Cost Over Training", xlabel="Training Step", ylabel="Cost"):
     plt.figure(figsize=(8, 6))
     for label, losses in loss_dict.items():
         plt.plot(losses, label=label)
