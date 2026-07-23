@@ -5,6 +5,7 @@ import torch.optim as optim
 import numpy as np
 from leader.leadernet import LeaderIncentiveNet
 from solver.solver import PMFG_OMD_Solver_MultiGroup, solve_multigroup
+from visualization.visualizationh import compute_exploitability_multigroup
 
 
 class AMID_Trainer_MultiGroup:
@@ -210,8 +211,13 @@ class AMID_Trainer_MultiGroup:
 
         theta_final = theta_leader + self.base_thetas  # (K, rows, cols)
 
-        _, _, final_flows, all_zetas = solve_multigroup(self.solvers, theta_final)
+        policies, flows, final_flows, all_zetas = solve_multigroup(self.solvers, theta_final)
 
+        exp = compute_exploitability_multigroup(
+        self.solvers, policies, flows, self.base_thetas
+        )   
+
+        print("exploitability:" ,exp)
         
         # Grab the final zeta and enable gradient tracking
         zeta_test = all_zetas[0, self.solvers[0].T].detach().clone().requires_grad_(True)
