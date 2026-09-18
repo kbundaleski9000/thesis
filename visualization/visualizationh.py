@@ -1,6 +1,7 @@
 import matplotlib.pyplot as plt
 import seaborn as sns
 import torch
+import numpy as np
 
 
 def plot_heatmap(data, mask=None, title="Heatmap", xlabel="X-axis", ylabel="Y-axis"):
@@ -70,4 +71,22 @@ def plot_losses_line(loss_dict, title="Loss Over Training", xlabel="Training Ste
     plt.legend()
     plt.grid(True)
     plt.tight_layout()
+    plt.show()
+
+def plot_training_results(data, title="Travel time of agents over training"):
+    # data shape: (num_runs, num_episodes)
+    mean_vals = np.mean(data, axis=1)
+    std_vals = np.std(data, axis=1)
+    epochs = np.arange(len(mean_vals))
+
+    plt.figure(figsize=(10, 5))
+    plt.plot(epochs, mean_vals, label='Mean', color='tab:blue')
+    plt.fill_between(epochs, mean_vals - std_vals, mean_vals + std_vals, 
+                     alpha=0.3, color='tab:blue', label='Std Dev')
+    
+    plt.xlabel('Episodes')
+    plt.ylabel('Value')
+    plt.title(title)
+    plt.legend()
+    plt.grid(True, alpha=0.3)
     plt.show()

@@ -136,7 +136,9 @@ def solve_multigroup(env, solvers, T=200, W_max=100, theta_leader=None, edge_cos
         edge_cost[23, 20] = 3
 
         edge_cost[23, 22] = 2
-        edge_cost -= 2
+        edge_cost -= 2.0
+
+        edge_cost.clamp_(min=0.0)  # No negative costs
 
         capacity = torch.zeros((N, N), device=device)
         capacity[0, 1] = 0.071825
@@ -232,9 +234,7 @@ def solve_multigroup(env, solvers, T=200, W_max=100, theta_leader=None, edge_cos
 
         capacity[23, 22] = 0.014083
 
-        
-        capacity.sqrt_()
-        
+        capacity.sqrt_()  # Scale to match the mass units 
 
     if cost_model == "bpr" and capacity is None:
         raise ValueError(

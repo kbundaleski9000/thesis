@@ -83,7 +83,7 @@ class GraphLeaderIncentiveNetCNN(nn.Module):
             nn.Conv2d(64, 64, kernel_size=3, padding=1), nn.GroupNorm(8, 64), nn.ReLU(),
             nn.Conv2d(64, 32, kernel_size=3, padding=1), nn.ReLU(),
         )
-        # After the conv trunk: (32, N, N) -> flatten -> combine with final_flows (H*N)
+        # After the conv trunk: (64, N, N) -> flatten -> combine with final_flows (H*N)
         conv_out_dim = 32 * self.N * self.N
         flows_dim = self.H * self.N
  
@@ -110,7 +110,7 @@ class GraphLeaderIncentiveNetCNN(nn.Module):
             adj.unsqueeze(0),             # (1, N, N)
         ], dim=0).unsqueeze(0)            # (1, H+2, N, N)
  
-        conv_out = self.conv(img).flatten()          # (32*N*N,)
+        conv_out = self.conv(img).flatten()          # (16*N*N,)
         combined = torch.cat([conv_out, final_flows.flatten()], dim=0)
         features = self.head(combined)
         out = self.out_layer(features).view(self.N, self.N)
@@ -143,14 +143,14 @@ class GraphLeaderIncentiveNetCNNGNN(nn.Module):
             nn.Conv2d(64, 64, kernel_size=3, padding=1), nn.GroupNorm(8, 64), nn.ReLU(),
         )
         self.block3 = nn.Sequential(
-            nn.Conv2d(64, 32, kernel_size=3, padding=1), nn.ReLU(),
+            nn.Conv2d(64, 64, kernel_size=3, padding=1), nn.ReLU(),
         )
 
         # 1x1 convs that fold the two graph aggregations back to the block width
-        self.mix1 = nn.Conv2d(2 * 64, 64, kernel_size=1)
-        self.mix2 = nn.Conv2d(2 * 64, 64, kernel_size=1)
+        self.mix1 = nn.Conv2d(64, 64, kernel_size=1)
+        self.mix2 = nn.Conv2d(64, 64, kernel_size=1)
 
-        conv_out_dim = 32 * self.N * self.N
+        conv_out_dim = 64 * self.N * self.N
         flows_dim = self.H * self.N
 
         self.head = nn.Sequential(
@@ -162,12 +162,9 @@ class GraphLeaderIncentiveNetCNNGNN(nn.Module):
         self.activation = nn.Sigmoid()
 
     def _graph_mix(self, x, A, mix):
-        """x: (1,C,N,N) -> residual update using real adjacency."""
-        deg = A.sum(dim=1, keepdim=True).clamp(min=1.0)      # (N,1) degree
-        An = A / deg                                          # row-normalized
-        head = torch.einsum('un,bcnv->bcuv', An, x)           # neighbours of tail u
-        tail = torch.einsum('vn,bcun->bcuv', An, x)           # neighbours of head v
-        return x + mix(torch.cat([head, tail], dim=1))
+        node_in = (x * A).sum(dim=2)                                  # (1,C,N) mass into node u
+        feed = node_in.unsqueeze(-1).expand(-1, -1, -1, self.N) * A   # (1,C,N,N)
+        return x + mix(feed)
 
     def forward(self, final_flows, W_cong_history, edge_cost, adj):
         A = adj.detach()
@@ -186,4 +183,4 @@ class GraphLeaderIncentiveNetCNNGNN(nn.Module):
 
         combined = torch.cat([x.flatten(), final_flows.flatten()], dim=0)
         out = self.out_layer(self.head(combined)).view(self.N, self.N)
-        return self.activation(out) * 5.0 * adj
+        return self.activation(out) * 5.0 

@@ -143,7 +143,9 @@ class GraphWorldMFG_MultiGroup:
         edge_cost[23, 20] = 3
 
         edge_cost[23, 22] = 2
-        edge_cost -= 2
+        edge_cost -= 2.0  # Shift to make all costs non-negative
+        
+        edge_cost.clamp_(min=0.0)  # No negative costs
 
         capacity = torch.zeros((N, N), device=device)
         capacity[0, 1] = 0.071825
@@ -238,8 +240,8 @@ class GraphWorldMFG_MultiGroup:
         capacity[23, 20] = 0.013548
 
         capacity[23, 22] = 0.014083
-        
-        capacity.sqrt_()
+
+        capacity.sqrt_()  # Scale to match the mass units 
         
 
         if cost_model == "bpr" and capacity is None:

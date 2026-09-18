@@ -1,20 +1,20 @@
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from leader.leadernet import GraphLeaderIncentiveNet, GraphLeaderIncentiveNetCNN
+from leader.leadernet import GraphLeaderIncentiveNet, GraphLeaderIncentiveNetCNN, GraphLeaderIncentiveNetCNNGNN
 from solver.solver import solve_multigroup
 
 class GraphEdgeMFG_Trainer:
-    def __init__(self, env, solvers, leader_lr=0.01):
+    def __init__(self, env, solvers, leader_lr=0.01, OMDsteps = 50):
         self.env = env
         self.solvers = solvers
         self.H = solvers[0].H
         self.initial_zetas = [s.zeta.clone() for s in solvers]
 
         # Initialize Leader Network mapping historical edge traffic flows
-        self.leader_nets = GraphLeaderIncentiveNetCNN(env.N, env.K, solvers[0].H).to(env.device)
+        self.leader_nets = GraphLeaderIncentiveNetCNNGNN(env.N, env.K, env.H).to(env.device)
         self.optimizer = optim.Adam(self.leader_nets.parameters(), lr=leader_lr)
-        self.OMDsteps = 50
+        self.OMDsteps = OMDsteps
         # adj is already {0, 1} -- no normalization needed.
         capacity = torch.zeros((self.env.N, self.env.N))
         edge_cost = torch.zeros((self.env.N, self.env.N))
@@ -109,7 +109,9 @@ class GraphEdgeMFG_Trainer:
         edge_cost[23, 20] = 3
 
         edge_cost[23, 22] = 2
-        edge_cost -= 2
+        edge_cost -= 2.0  # Shift to make all costs non-negative
+        
+        edge_cost.clamp_(min=0.0)  # No negative costs
 
         capacity[0, 1] = 0.071825
         capacity[0, 2] = 0.064901
@@ -204,9 +206,8 @@ class GraphEdgeMFG_Trainer:
 
         capacity[23, 22] = 0.014083
 
-        
-        capacity.sqrt_()
-        
+        capacity.sqrt_()  # Scale to match the mass units 
+
 
         self.capacity = capacity
         self.edge_cost = edge_cost
