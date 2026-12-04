@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.optim as optim
+import torch.nn.functional as F
 from leader.leadernet import GraphLeaderIncentiveNet, GraphLeaderIncentiveNetCNN, GraphLeaderIncentiveNetCNNGNN
 from solver.solver import solve_multigroup
 
@@ -109,7 +110,6 @@ class GraphEdgeMFG_Trainer:
         edge_cost[23, 20] = 3
 
         edge_cost[23, 22] = 2
-        edge_cost -= 2.0  # Shift to make all costs non-negative
         
         edge_cost.clamp_(min=0.0)  # No negative costs
 
@@ -206,7 +206,6 @@ class GraphEdgeMFG_Trainer:
 
         capacity[23, 22] = 0.014083
 
-        capacity.sqrt_()  # Scale to match the mass units 
 
 
         self.capacity = capacity
@@ -250,21 +249,13 @@ class GraphEdgeMFG_Trainer:
     
         return features_final
 
-    def compute_social_loss(self, final_flows, W_cong_history):
-        """
-        Calculates total travel times as social loss.
-        
-        Under the indicator reward structure, the loss is the integration of all 
-        population mass that hasn't arrived at its destination sink yet.
-        """
-        H, N = final_flows.shape
+    def compute_social_loss(self, node_mass, W_cong_history):
+        K, H, N = node_mass.shape
         total_social_loss = 0.0
-
         for h in range(H):
-            for k in range(self.env.K):
-                cost = self.env.groups[k]["mass"] - final_flows[h, self.env.groups[k]["sink"]]
+            for k in range(K):
+                cost = self.env.groups[k]["mass"] - node_mass[k, h, self.env.groups[k]["sink"]]
                 total_social_loss += cost
-
         return total_social_loss
     
     def congestion_loss(self, W_parts, edge_occ):
@@ -326,7 +317,7 @@ class GraphEdgeMFG_Trainer:
             W_max=100   # fix: was silently defaulting to 3
         )
 
-        loss_G = self.compute_social_loss(final_flows, W_cong_history)  # use freshly computed W_cong, not stale arg
+        loss_G = self.compute_social_loss(node_mass, W_cong_history)  # use freshly computed W_cong, not stale arg
         grad_zeta = torch.autograd.grad(outputs=loss_G, inputs=zeta_target)[0]
 
         return grad_zeta.detach()   # shape (K,H,N,N)
@@ -352,7 +343,7 @@ class GraphEdgeMFG_Trainer:
             W_max=100
         )
 
-        loss_G = self.compute_social_loss(final_flows, W_cong_history)
+        loss_G = self.compute_social_loss(node_mass, W_cong_history)
         grad_theta = torch.autograd.grad(outputs=loss_G, inputs=theta_target)[0]
 
         if grad_theta is None:                     # theta no longer touches physical dynamics
@@ -361,70 +352,22 @@ class GraphEdgeMFG_Trainer:
         return grad_theta.detach()   # shape (N, N)
     
     def compute_exact_vjp_zeta(self, a_t, zeta_t, theta_leader_val):
-        """
-        Line 6 of Algorithm 1 (AMID): Exact Vector-Jacobian Product a_t * (dQ / dzeta_t)
-        """
-        # Create an isolated leaf tensor for this specific OMD time-step slice
         zeta_target = zeta_t.detach().clone().requires_grad_(True)
-        
-        # 2. Map those local policies to the corresponding congestion layout
         _, _, _, _, W_cong_sim, W_parts = self.env.simulate_forward_with_policy(
-            zeta=zeta_target,
-            theta_leader=theta_leader_val
+            zeta=zeta_target, theta_leader=theta_leader_val
         )
-        
-        # 3. Reconstruct the local Q-value state evaluations across all groups
-        q_outputs = []
-        for k in range(self.env.K):
-            q_k = self.solvers[k].compute_q_values_with_waiting_time(
-                W_cong_sim, W_max=100, theta_leader=theta_leader_val
-            )
-            q_outputs.append(q_k)
-        q_outputs = torch.stack(q_outputs, dim=0)
-        
-        # 4. Compute the exact isolated Vector-Jacobian Product
-        vjp = torch.autograd.grad(
-            outputs=q_outputs,
-            inputs=zeta_target,
-            grad_outputs=a_t,
-            retain_graph=False
-        )[0]
-        
+        q_outputs = batched_compute_q_values(self.solvers, zeta_target, W_cong_sim, W_max=100, theta_leader=theta_leader_val)
+        vjp = torch.autograd.grad(outputs=q_outputs, inputs=zeta_target, grad_outputs=a_t, retain_graph=False)[0]
         return vjp.detach()
-    
+
     def compute_exact_vjp_theta(self, a_t, zeta_t, theta_leader):
-        """
-        Computes the exact VJP a_t · (dF/dtheta), capturing both the direct
-        dependence of Q on theta and the indirect dependence through congestion.
-        """
-        # 1. theta is now the leaf requiring grad; zeta_t stays fixed/detached
         theta_target = theta_leader.detach().clone().requires_grad_(True)
-        zeta_fixed = zeta_t.detach()  # stored, frozen — not differentiated
-
-        # 3. Run S: policies + theta_target -> congestion, with matching W_max
+        zeta_fixed = zeta_t.detach()
         _, _, _, _, W_cong_sim, W_parts = self.env.simulate_forward_with_policy(
-            zeta=zeta_fixed,
-            theta_leader=theta_target,
-            W_max=100   # must match the true rollout's W_max
+            zeta=zeta_fixed, theta_leader=theta_target, W_max=100
         )
-
-        # 4. Run B: congestion + theta_target -> Q-values, per group (own sink, not group 0)
-        q_outputs = []
-        for k in range(self.env.K):
-            q_k = self.solvers[k].compute_q_values_with_waiting_time(
-                W_cong_sim, W_max=100, theta_leader=theta_target
-            )
-            q_outputs.append(q_k)
-        q_outputs = torch.stack(q_outputs, dim=0)
-
-        # 5. VJP: a_t · (dQ/dtheta), both channels included automatically
-        vjp = torch.autograd.grad(
-            outputs=q_outputs,
-            inputs=theta_target,
-            grad_outputs=a_t,
-            retain_graph=False
-        )[0]
-
+        q_outputs = batched_compute_q_values(self.solvers, zeta_fixed, W_cong_sim, W_max=100, theta_leader=theta_target)
+        vjp = torch.autograd.grad(outputs=q_outputs, inputs=theta_target, grad_outputs=a_t, retain_graph=False)[0]
         return vjp.detach()
         
 
@@ -446,7 +389,7 @@ class GraphEdgeMFG_Trainer:
         T_steps = self.OMDsteps
         
         with torch.no_grad():
-            _, edge_occ_new, final_flows_new, policies_new, W_cong_history_new, zeta_history, W_parts = solve_multigroup(
+            node_mass_new, edge_occ_new, final_flows_new, policies_new, W_cong_history_new, zeta_history, W_parts = solve_multigroup(
                 self.env, self.solvers, T=T_steps, W_max=100, theta_leader=theta_leader.detach().clone(),
                 edge_cost=self.edge_cost
             )
@@ -458,7 +401,7 @@ class GraphEdgeMFG_Trainer:
             exploitability, V_best, V_pi = self.solvers[i].compute_exploitability(W_cong_history_new, W_max=100, theta_leader=theta_leader.detach().clone())
             print(f"Exploitability: {exploitability}")
 
-        social_loss = self.compute_social_loss(final_flows_new, W_cong_history_new)
+        social_loss = self.compute_social_loss(node_mass_new, W_cong_history_new)
         congestion_loss = self.congestion_loss(W_parts=W_parts, edge_occ=edge_occ_new)
 
         adj = self.env.A.detach().unsqueeze(0)
@@ -469,7 +412,7 @@ class GraphEdgeMFG_Trainer:
 
         s_adjoint = self.compute_loss_derivative_wrt_theta_direct(
             zeta_history[T_steps - 1], theta_leader
-        )
+        )   # fixed: direct (N,N) assignment, no per-group loop, no positional-arg bug
 
         a_adjoint = self.compute_loss_derivative_wrt_zeta(
             zeta_history[T_steps - 1], theta_leader
@@ -497,3 +440,101 @@ class GraphEdgeMFG_Trainer:
         theta_leader_out = theta_leader.detach()
 
         return social_loss, final_flows_new, W_cong_history_new, theta_leader_out, congestion_loss
+
+
+
+def batched_compute_q_values(solvers, zeta_stack, W_cong_history, W_max, theta_leader):
+    """
+    Fully differentiable, vectorized-across-K replacement for:
+        q_outputs = []
+        for k in range(K):
+            q_k = solvers[k].compute_q_values_with_waiting_time(W_cong_history, W_max, theta_leader)
+            q_outputs.append(q_k)
+        q_outputs = torch.stack(q_outputs, dim=0)
+
+    Takes zeta_stack EXPLICITLY (K,H,N,N) instead of reading solver.zeta, since
+    compute_exact_vjp_zeta/theta need to differentiate w.r.t. a fresh zeta_target/
+    theta_target leaf, not the solvers' own stored zeta. theta_leader is shared
+    across all K groups (a single (N,N) tensor), matching the actual call sites.
+
+    Fully autograd-compatible: no .detach()/.item() calls, so
+    torch.autograd.grad(outputs=..., inputs=zeta_stack or theta_leader, ...)
+    works correctly through this.
+    """
+    K = len(solvers)
+    N = solvers[0].N
+    H = solvers[0].H
+    device = solvers[0].device
+    adj = solvers[0]._adj_bool
+
+    arrived_cost_vec = torch.full((K, N), -1.0, device=device)
+    sinks = torch.zeros(K, dtype=torch.long, device=device)
+    for k, solver in enumerate(solvers):
+        sink_k = solver.env.groups[solver.k]["sink"]
+        arrived_cost_vec[k, sink_k] = 0.0
+        sinks[k] = sink_k
+
+    valid_mask = adj.unsqueeze(0).expand(K, -1, -1).clone()
+    for k in range(K):
+        valid_mask[k, sinks[k], :] = False
+
+    has_neighbors = adj.any(dim=1)
+
+    def get_policy_batched(zeta):
+        mask = torch.where(
+            adj.unsqueeze(0).unsqueeze(0).expand(K, H, -1, -1),
+            zeta, torch.full_like(zeta, -1e6)
+        )
+        policy = F.softmax(mask, dim=-1)
+        policy = torch.where(has_neighbors.view(1, 1, -1, 1), policy, torch.zeros_like(policy))
+        return policy
+
+    transit_cost = -1.0
+    V_list = [torch.zeros((K, N, W_max + 1), device=device),
+              torch.zeros((K, N, W_max + 1), device=device)]
+    Q_list = []
+
+    for h in reversed(range(H)):
+        V_next = V_list[-1]
+        v_waiting = transit_cost + V_next[:, :, :W_max]
+
+        delay = W_cong_history[h]  # (N,N), shared across groups
+        delay_floor = torch.clamp(torch.floor(delay).long(), 0, W_max)
+        delay_ceil = torch.clamp(torch.ceil(delay).long(), 0, W_max)
+        weight_ceil = delay - delay_floor.float()
+        weight_floor = 1.0 - weight_ceil
+
+        df_k = delay_floor.unsqueeze(0).expand(K, -1, -1)
+        dc_k = delay_ceil.unsqueeze(0).expand(K, -1, -1)
+
+        Vk_exp = V_next.unsqueeze(1).expand(K, N, N, W_max + 1)
+        future_floor = torch.gather(Vk_exp, 3, df_k.unsqueeze(-1)).squeeze(-1)
+        future_ceil = torch.gather(Vk_exp, 3, dc_k.unsqueeze(-1)).squeeze(-1)
+        future_val = weight_floor.unsqueeze(0) * future_floor + weight_ceil.unsqueeze(0) * future_ceil
+
+        # theta_leader is a SHARED (N,N) tensor across all K groups
+        q_actions_full = arrived_cost_vec.unsqueeze(2) - theta_leader.unsqueeze(0) + future_val
+        q_actions = torch.where(valid_mask, q_actions_full, torch.full_like(q_actions_full, -1e6))
+        q_safe = torch.where((q_actions <= -1e6/2), torch.zeros_like(q_actions), q_actions)
+
+        pi_full = get_policy_batched(zeta_stack)[:, h, :, :]
+        log_pi = torch.where(pi_full > 0, torch.log(pi_full.clamp(min=1e-10)), torch.zeros_like(pi_full))
+        entropy = -(pi_full * log_pi).sum(dim=2)
+        taus = torch.tensor([s.tau for s in solvers], device=device).view(K, 1)
+        v_choice = (pi_full * q_safe).sum(dim=2) + taus * entropy
+
+        # avoid in-place indexed assignment on a tensor that may require grad --
+        # build sink mask and use torch.where instead of v_choice[k, sinks[k]] = 0.0
+        is_sink_node = torch.zeros((K, N), dtype=torch.bool, device=device)
+        for k in range(K):
+            is_sink_node[k, sinks[k]] = True
+        v_choice = torch.where(is_sink_node, torch.zeros_like(v_choice), v_choice)
+
+        V_current = torch.cat([v_choice.unsqueeze(-1), v_waiting], dim=-1)
+        q_actions_clean = torch.where((q_actions <= -1e6/2), torch.zeros_like(q_actions), q_actions)
+
+        V_list.append(V_current)
+        Q_list.append(q_actions_clean)
+
+    Q_list.reverse()
+    return torch.stack(Q_list, dim=1)  # (K, H, N, N)

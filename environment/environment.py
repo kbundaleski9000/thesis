@@ -143,7 +143,6 @@ class GraphWorldMFG_MultiGroup:
         edge_cost[23, 20] = 3
 
         edge_cost[23, 22] = 2
-        edge_cost -= 2.0  # Shift to make all costs non-negative
         
         edge_cost.clamp_(min=0.0)  # No negative costs
 
@@ -241,7 +240,6 @@ class GraphWorldMFG_MultiGroup:
 
         capacity[23, 22] = 0.014083
 
-        capacity.sqrt_()  # Scale to match the mass units 
         
 
         if cost_model == "bpr" and capacity is None:
@@ -291,6 +289,11 @@ class GraphWorldMFG_MultiGroup:
             if cost_model == "bpr":
                 print("bpr")
             else:
+                ratio = E_total_edges / capacity.clamp(min=1e-6)
+                W_freeflow = edge_cost
+                W_congestion = edge_cost * alpha * ratio.clamp(min=0.0).pow(beta)
+                W_toll = theta_leader
+
                 W_parts[0, h] = W_congestion
                 W_parts[1, h] = W_freeflow
                 W_parts[2, h] = W_toll
@@ -298,7 +301,8 @@ class GraphWorldMFG_MultiGroup:
 
                 W_cong_history[h] = torch.clamp(
                     W_congestion + W_freeflow + W_toll, min=0.0, max=float(W_max)
-            )
+                )
+
 
 
             delay = W_cong_history[h]

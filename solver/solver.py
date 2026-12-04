@@ -136,7 +136,6 @@ def solve_multigroup(env, solvers, T=200, W_max=100, theta_leader=None, edge_cos
         edge_cost[23, 20] = 3
 
         edge_cost[23, 22] = 2
-        edge_cost -= 2.0
 
         edge_cost.clamp_(min=0.0)  # No negative costs
 
@@ -234,7 +233,6 @@ def solve_multigroup(env, solvers, T=200, W_max=100, theta_leader=None, edge_cos
 
         capacity[23, 22] = 0.014083
 
-        capacity.sqrt_()  # Scale to match the mass units 
 
     if cost_model == "bpr" and capacity is None:
         raise ValueError(
@@ -289,6 +287,11 @@ def solve_multigroup(env, solvers, T=200, W_max=100, theta_leader=None, edge_cos
             if cost_model == "bpr":
                 print("bpr")
             else:
+                ratio = E_total_edges / capacity.clamp(min=1e-6)
+                W_freeflow = edge_cost
+                W_congestion = edge_cost * alpha * ratio.clamp(min=0.0).pow(beta)
+                W_toll = theta_leader
+
                 W_parts[0, h] = W_congestion
                 W_parts[1, h] = W_freeflow
                 W_parts[2, h] = W_toll
@@ -296,7 +299,7 @@ def solve_multigroup(env, solvers, T=200, W_max=100, theta_leader=None, edge_cos
 
                 W_cong_history[h] = torch.clamp(
                     W_congestion + W_freeflow + W_toll, min=0.0, max=float(W_max)
-            )
+                )
 
             delay = W_cong_history[h]  # (N,N)
             delay_floor = torch.clamp(torch.floor(delay).long(), 0, W_max)  # (N,N)
@@ -344,10 +347,10 @@ def solve_multigroup(env, solvers, T=200, W_max=100, theta_leader=None, edge_cos
         edge_occ = torch.stack(edge_occ_list, dim=1)      # (K, H, N, N, W_max+1)
 
         # --- THE BACKWARD PASS (OMD POLICY UPDATES) --- unchanged, one call per group
+        new_zetas, Qs = batched_backward_pass(solvers, W_cong_history, W_max, theta_leader)
         new_policies = []
         for k, solver in enumerate(solvers):
-            q = solver.compute_q_values_with_waiting_time(W_cong_history, W_max, theta_leader)
-            solver.zeta = (1 - solver.eta * solver.tau) * solver.zeta + solver.eta * q
+            solver.zeta = new_zetas[k]
             new_policies.append(solver.get_policy(solver.zeta))
             zeta_history[t, k] = solver.zeta.clone()
 
@@ -356,6 +359,124 @@ def solve_multigroup(env, solvers, T=200, W_max=100, theta_leader=None, edge_cos
     final_flows = node_mass.sum(dim=0)  # (H, N)
 
     return node_mass, edge_occ, final_flows, list(policies), W_cong_history, zeta_history, W_parts
+
+
+def batched_backward_pass(solvers, W_cong_history, W_max, theta_leader):
+    """
+    Vectorized across K: does ONE H-step backward induction covering all
+    groups simultaneously, instead of solvers[0].compute_q_values(...),
+    solvers[1].compute_q_values(...), ... in a Python loop.
+
+    Assumes all solvers share the same env (adjacency), H, and W_max --
+    only sink/source/eta/tau/zeta differ per group, which is the standard
+    setup (same graph, different OD pairs).
+
+    Returns: new_zetas (list of (H,N,N) tensors, one per solver, matching
+             the original per-solver return convention) and Qs (same).
+    """
+    K = len(solvers)
+    N = solvers[0].N
+    H = solvers[0].H
+    device = solvers[0].device
+    adj = solvers[0]._adj_bool  # shared across solvers (same graph)
+
+    # (K,N): arrived_cost_vec[k,u] = 0 if u == sink_k else -1
+    arrived_cost_vec = torch.full((K, N), -1.0, device=device)
+    sinks = torch.zeros(K, dtype=torch.long, device=device)
+    for k, solver in enumerate(solvers):
+        sink_k = solver.env.groups[solver.k]["sink"]
+        arrived_cost_vec[k, sink_k] = 0.0
+        sinks[k] = sink_k
+
+    # (K,H,N,N): stack each solver's own zeta
+    zeta_stack = torch.stack([s.zeta for s in solvers], dim=0)
+
+    # (K,N,N): valid_mask per group -- same adjacency for all, but each
+    # group's OWN sink row masked out (matches "if u==sink: skip" per group)
+    valid_mask = adj.unsqueeze(0).expand(K, -1, -1).clone()
+    for k in range(K):
+        valid_mask[k, sinks[k], :] = False
+
+    has_neighbors = adj.any(dim=1)  # (N,) -- shared, since same graph
+
+    def get_policy_batched(zeta):
+        # zeta: (K,H,N,N) -> policy: (K,H,N,N)
+        mask = torch.where(
+            adj.unsqueeze(0).unsqueeze(0).expand(K, H, -1, -1),
+            zeta, torch.full_like(zeta, float('-inf'))
+        )
+        policy = F.softmax(mask, dim=-1)
+        policy = torch.where(has_neighbors.view(1, 1, -1, 1), policy, torch.zeros_like(policy))
+        return policy
+
+    transit_cost = -1.0
+    V_list = [torch.zeros((K, N, W_max + 1), device=device),
+              torch.zeros((K, N, W_max + 1), device=device)]
+    Q_list = []
+
+    v_idx = torch.arange(N, device=device).view(1, 1, N).expand(K, N, N)  # (K,N,N)
+
+    for h in reversed(range(H)):
+        V_next = V_list[-1]  # (K,N,W_max+1)
+        v_waiting = transit_cost + V_next[:, :, :W_max]  # (K,N,W_max)
+
+        delay = W_cong_history[h]  # (N,N) -- SHARED across groups (aggregate congestion)
+        delay_floor = torch.clamp(torch.floor(delay).long(), 0, W_max)  # (N,N)
+        delay_ceil = torch.clamp(torch.ceil(delay).long(), 0, W_max)
+        weight_ceil = delay - delay_floor.float()
+        weight_floor = 1.0 - weight_ceil
+
+        # broadcast the shared (N,N) delay indices to (K,N,N) for gathering
+        # from each group's OWN (K,N,W+1) value function
+        df_k = delay_floor.unsqueeze(0).expand(K, -1, -1)  # (K,N,N)
+        dc_k = delay_ceil.unsqueeze(0).expand(K, -1, -1)
+
+        future_floor = torch.gather(
+            V_next.unsqueeze(2).expand(-1, -1, N, -1),  # (K,N,N,W+1) -- V_next[k,v,:] broadcast over u... need V_next indexed by v
+            3, df_k.unsqueeze(-1)
+        )
+        # The above gather is along the WRONG axis conceptually -- V_next[k,v_idx,delay]
+        # needs v_idx along the SAME axis as N (destination), not a broadcast of the
+        # source axis. Redo cleanly with explicit gather on the v (destination) axis:
+        # V_next: (K, N_v, W+1). We want, for each (k,u,v): V_next[k, v, delay[u,v]].
+        Vk = V_next  # (K, N, W+1)
+        # Expand Vk over a u-axis: (K, 1, N, W+1) -> (K, N, N, W+1) [dim1=u broadcast, dim2=v real]
+        Vk_exp = Vk.unsqueeze(1).expand(K, N, N, W_max + 1)
+        future_floor = torch.gather(Vk_exp, 3, df_k.unsqueeze(-1)).squeeze(-1)  # (K,N,N)
+        future_ceil = torch.gather(Vk_exp, 3, dc_k.unsqueeze(-1)).squeeze(-1)   # (K,N,N)
+        future_val = weight_floor.unsqueeze(0) * future_floor + weight_ceil.unsqueeze(0) * future_ceil  # (K,N,N)
+
+        q_actions_full = arrived_cost_vec.unsqueeze(2) + future_val  # (K,N,N)
+        q_actions = torch.where(valid_mask, q_actions_full, torch.full_like(q_actions_full, -1e6))
+        q_safe = torch.where(q_actions <= -5e5, torch.zeros_like(q_actions), q_actions)
+
+        pi_full = get_policy_batched(zeta_stack)[:, h, :, :]  # (K,N,N)
+        log_pi = torch.where(pi_full > 0, torch.log(pi_full.clamp(min=1e-10)), torch.zeros_like(pi_full))
+        entropy = -(pi_full * log_pi).sum(dim=2)  # (K,N)
+        taus = torch.tensor([s.tau for s in solvers], device=device).view(K, 1)
+        v_choice = (pi_full * q_safe).sum(dim=2) + taus * entropy  # (K,N)
+        for k in range(K):
+            v_choice[k, sinks[k]] = 0.0
+
+        V_current = torch.cat([v_choice.unsqueeze(-1), v_waiting], dim=-1)  # (K,N,W_max+1)
+        q_actions_clean = torch.where(q_actions <= -5e5, torch.zeros_like(q_actions), q_actions)
+
+        V_list.append(V_current)
+        Q_list.append(q_actions_clean)
+
+    Q_list.reverse()
+    Q_stack = torch.stack(Q_list, dim=1)  # (K, H, N, N)
+
+    etas = torch.tensor([s.eta for s in solvers], device=device).view(K, 1, 1, 1)
+    taus_full = torch.tensor([s.tau for s in solvers], device=device).view(K, 1, 1, 1)
+    new_zeta_stack = (1 - etas * taus_full) * zeta_stack + etas * Q_stack  # (K,H,N,N)
+
+    new_zetas = [new_zeta_stack[k] for k in range(K)]
+    Qs = [Q_stack[k] for k in range(K)]
+    return new_zetas, Qs
+
+
+
 
 
 class GraphMFG_OMD_EdgeSolver_MultiGroup:
@@ -456,19 +577,19 @@ class GraphMFG_OMD_EdgeSolver_MultiGroup:
             q_actions_full = arrived_cost_vec.unsqueeze(1) + future_val  # (N,N)
             valid_mask = adj.clone()
             valid_mask[sink, :] = False
-            q_actions = torch.where(valid_mask, q_actions_full, torch.full_like(q_actions_full, float('-inf')))
+            q_actions = torch.where(valid_mask, q_actions_full, torch.full_like(q_actions_full, -1e6))
 
-            q_safe = torch.where(torch.isinf(q_actions), torch.zeros_like(q_actions), q_actions)
+            q_safe = torch.where(q_actions <= -5e5, torch.zeros_like(q_actions), q_actions)
 
             # On-policy value per u: sum_v pi(v|u) * q_safe[u,v] + tau * entropy(pi(.|u))
             pi_full = self.get_policy(self.zeta)[h]  # (N,N)
-            log_pi = torch.where(pi_full > 0, torch.log(pi_full), torch.zeros_like(pi_full))
+            log_pi = torch.where(pi_full > 0, torch.log(pi_full.clamp(min=1e-10)), torch.zeros_like(pi_full))
             entropy = -(pi_full * log_pi).sum(dim=1)  # (N,)
             v_choice = (pi_full * q_safe).sum(dim=1) + self.tau * entropy  # (N,)
             v_choice[sink] = 0.0  # sink's choice-state value is always exactly 0
 
             V_current = torch.cat([v_choice.unsqueeze(1), v_waiting], dim=1)  # (N, W_max+1)
-            q_actions_clean = torch.where(torch.isinf(q_actions), torch.zeros_like(q_actions), q_actions)
+            q_actions_clean = torch.where(q_actions <= -5e5, torch.zeros_like(q_actions), q_actions)
 
             V_list.append(V_current)
             Q_list.append(q_actions_clean)
