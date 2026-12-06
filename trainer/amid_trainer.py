@@ -58,7 +58,6 @@ class AMID_Trainer_MultiGroup:
             reward = reward1 - reward1
             reward[0,1] = reward1[0,1]  # Incentivize the gap cell
             reward[2,3] = reward1[2,3]  # Incentivize the gap cell
-            reward += self.base_thetas[0]
             reward += theta_leader[0]  # Add the learned incentive signal
             reward[2,4] = 0.0  
             
@@ -89,7 +88,6 @@ class AMID_Trainer_MultiGroup:
             reward = reward1 - reward1
             reward[0,1] = reward1[0,1]  # Incentivize the gap cell
             reward[2,3] = reward1[2,3]  # Incentivize the gap cell
-            reward += self.base_thetas[0]
             reward += theta_leader[0]  # Add the learned incentive signal
             reward[2,4] = 0.0  
 
