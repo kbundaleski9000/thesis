@@ -14,7 +14,7 @@ groups:
 
 solver:
   eta: 0.1
-  tau: 0.1
+  tau: 0.05
   T: 50
   alpha: 1.0
   H: 7
