@@ -167,9 +167,9 @@ def plot_braess_runs(runs, nash_cost, optimum_cost, save_path=None, show=True, s
     import matplotlib as mpl
     with mpl.rc_context(_RC):
         if separate:
-            fig_c, ax_c = plt.subplots(figsize=(3.6, 3.0), constrained_layout=True)
+            fig_c, ax_c = plt.subplots(figsize=(5.4, 4.0), constrained_layout=True)
             _draw_cost_panel(ax_c, runs, nash_cost, optimum_cost, "Total travel cost")
-            fig_r, ax_r = plt.subplots(figsize=(3.6, 3.0), constrained_layout=True)
+            fig_r, ax_r = plt.subplots(figsize=(5.4, 4.0), constrained_layout=True)
             _draw_route_panel(ax_r, runs, "Share of drivers per route")
             if save_path:
                 _save(fig_c, f"{save_path}_cost")
