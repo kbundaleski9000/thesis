@@ -43,11 +43,11 @@ class GraphLeaderIncentiveNet(nn.Module):
     Input: (N, 3 * K) — Features describing node structural profiles
     Output: (K, N, N) — One incentive matrix per group
     """
-    def __init__(self, num_nodes, K):
+    def __init__(self, num_nodes, K, init_bias=None):
         super().__init__()
         self.N = num_nodes
         self.K = K
-        
+
         # 1. Total features for the WHOLE graph = N nodes * (3 * K features per node)
         # For N=4, K=1, this equals 4 * 3 = 12 input features
         global_input_dim = self.K * (self.N * self.N * 2) + self.N * self.N * 7
@@ -62,6 +62,14 @@ class GraphLeaderIncentiveNet(nn.Module):
             nn.Linear(32, global_output_dim)  # Outputs exactly 16 values globally
         )
         self.activation = nn.Sigmoid()
+
+        # Optional near-zero start (as on main): sigmoid(-4) = 0.018, so the leader starts with
+        # almost no tolls and epoch 0 sits at the no-leader equilibrium.
+        if init_bias is not None:
+            out_layer = self.mlp[-1]
+            with torch.no_grad():
+                out_layer.weight.mul_(0.01)
+                out_layer.bias.fill_(init_bias)
 
     def forward(self, node_features):   
         # Expected input shape: (N, 3 * K) -> (4, 3)

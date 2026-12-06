@@ -8,12 +8,15 @@ from solver.solver import PMFG_OMD_Solver_MultiGroup, solve_multigroup
 
 
 class GraphEdgeMFG_Trainer:
-    def __init__(self, env, solvers, leader_lr=0.01):
+    def __init__(self, env, solvers, leader_lr=0.01, include_tolls_in_loss=True, leader_init_bias=None):
         self.env = env
         self.solvers = solvers
+        # False: the leader minimises travel cost only and tolls are transfers, as in AMID
+        # (theta enters only the followers' reward). True: tolls paid also count (old behaviour).
+        self.include_tolls_in_loss = include_tolls_in_loss
 
         # Initialize the Edge Leader Network
-        self.leader_nets = GraphLeaderIncentiveNet(env.N, env.K).to(env.device)
+        self.leader_nets = GraphLeaderIncentiveNet(env.N, env.K, init_bias=leader_init_bias).to(env.device)
         self.optimizer = optim.Adam(self.leader_nets.parameters(), lr=leader_lr)
         
         # Precompute base theta as an edge matrix layout: (K, N, 1) -> expands to (K, N, N)
@@ -55,7 +58,11 @@ class GraphEdgeMFG_Trainer:
         """
         Leader objective as a function of the full edge reward theta_final = base_thetas + theta_leader, (K, N, N).
         R_goal and the step cost are follower-side only, so they are not part of this cost.
+        With include_tolls_in_loss=False only base_thetas (the real edge costs) are charged, so theta
+        reaches the loss only through the followers' response.
         """
+        if not self.include_tolls_in_loss:
+            theta_final = self.base_thetas
         total_social_reward = 0.0
 
         # Compute total edge traffic across all groups for each time step.
@@ -113,6 +120,8 @@ class GraphEdgeMFG_Trainer:
         with torch.no_grad():
             policies, flows = self._rollout(zeta)
         loss = self._social_loss(flows, policies, th)
+        if not loss.requires_grad:          # include_tolls_in_loss=False: no direct term
+            return torch.zeros_like(th)
         grad_theta = torch.autograd.grad(loss, th, allow_unused=True)[0]
         return torch.zeros_like(th) if grad_theta is None else grad_theta
 

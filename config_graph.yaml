@@ -24,6 +24,8 @@ trainer:
   leader_lr: 0.01
   num_epochs: 100
   leader_loss_objective: "social_optimum"  # or "congestion_minimization"
+  include_tolls_in_loss: false   # false: leader minimises travel cost only (tolls are transfers, as in AMID)
+  leader_init_bias: -4.0         # near-zero starting tolls (sigmoid(-4) = 0.018); null = default init
 
 solver:
   eta: 0.1
