@@ -1,11 +1,16 @@
 # Network Topology Definition
 graph:
   num_nodes: 4
+  # Directed Braess network: 0->1, 0->2, 1->2 (shortcut), 1->3, 2->3.
+  # Previous matrix also had back edges 1->0, 2->0, 2->1:
+  #   [0,1,1,0] / [1,0,1,1] / [1,1,0,1] / [0,0,0,0]
+  # With an absorbing sink and no waiting, drivers used those back edges to cycle and kill time.
   adjacency_matrix:
     - [0, 1, 1, 0]
-    - [1, 0, 1, 1]
-    - [1, 1, 0, 1]
+    - [0, 0, 1, 1]
+    - [0, 0, 0, 1]
     - [0, 0, 0, 0]
+  allow_waiting: false   # no self-loops except at the sink: drivers must move every step
 
 # Multi-group agent setup (using node integer IDs instead of grid coordinates)
 groups:
@@ -26,5 +31,10 @@ solver:
   T: 200
   alpha: 1.0
   H: 7
+  R_goal: 25.0          # one-time reward on the edge into the sink
+  absorbing_sink: true  # arrived drivers leave the network (false = old behaviour)
+  step_cost: 0.0        # cost per step for drivers not yet arrived; 4.0 reproduces the old +4/step sink bonus
+                        # keep it below 0.125, otherwise the 3-step middle route stops being the equilibrium
+  static_congestion: true  # congestion = total flow on the edge over the horizon (classic Braess)
 
 device: "cpu"

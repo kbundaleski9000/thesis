@@ -1,0 +1,124 @@
+From 5df52d7341e06912315e7031eab21edef406d6e4 Mon Sep 17 00:00:00 2001
+From: kbundaleski <kristijan.bundaleski@uzh.ch>
+Date: Sun, 6 Dec 2026 14:56:28 +0100
+Subject: [PATCH] Absorbing sink with one-shot goal reward; align AMID trainer
+
+- solver: sink_mask removes arrived mass in the forward flow and zeroes
+  V after arrival; R_goal = 25 is paid on the move into the sink, but only
+  for h < H-1 (a last-step move is never simulated by the flow).
+- trainer: drop the hand-placed theta[0,2,4] = 25 (now inert), replace the
+  hard-coded reward[2,4] = 0 with sink_mask, add fraction_arrived diagnostic.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01ATsN3FN8Ds4aFZ4ftKuoGQ
+---
+ solver/solver.py        | 16 ++++++++++++++--
+ trainer/amid_trainer.py | 16 +++++++++++-----
+ 2 files changed, 25 insertions(+), 7 deletions(-)
+
+diff --git a/solver/solver.py b/solver/solver.py
+index adc0675..488d7af 100644
+--- a/solver/solver.py
++++ b/solver/solver.py
+@@ -29,6 +29,12 @@ class PMFG_OMD_Solver_MultiGroup:
+             (T+1, H, env.rows, env.cols, self.num_actions), device=self.device
+         )
+ 
++        # Absorbing sink: arrived drivers leave the network and collect R_goal once
++        sr, sc = self.group["sink"]
++        self.sink_mask = torch.ones((env.rows, env.cols), device=self.device)
++        self.sink_mask[sr, sc] = 0.0
++        self.R_goal = 25.0
++
+     def reset_zetas(self):
+         self.zeta = torch.zeros(
+             (self.T+1, self.H, self.env.rows, self.env.cols, self.num_actions), device=self.device
+@@ -75,7 +81,8 @@ class PMFG_OMD_Solver_MultiGroup:
+                     index=flat_targets.flatten(), 
+                     src=mass_move.flatten()
+                 ).view(self.env.rows, self.env.cols)
+-                
++
++            next_L = next_L * self.sink_mask      # episode ends: remove arrived drivers
+             all_L.append(next_L)
+ 
+         return torch.stack(all_L)   # (H, rows, cols)
+@@ -92,6 +99,7 @@ class PMFG_OMD_Solver_MultiGroup:
+ 
+         rows_idx = torch.arange(self.env.rows, device=self.device).view(-1, 1)
+         cols_idx = torch.arange(self.env.cols, device=self.device).view( 1,-1)
++        sr, sc = self.group["sink"]
+ 
+         for h in reversed(range(self.H)):
+             # Congestion felt from TOTAL density (all groups)
+@@ -113,12 +121,16 @@ class PMFG_OMD_Solver_MultiGroup:
+                 mask = self.env.obstacles[nr, nc]
+                 tr = torch.where(mask, rows_idx, nr)
+                 tc = torch.where(mask, cols_idx, nc)
+-                current_q[:, :, a] = reward + V_next[tr, tc]
++                # Pay R_goal only if the arrival lands inside the horizon (h+1 <= H-1);
++                # a move taken at the last step is never simulated by compute_population_flow
++                reaches_goal = ((tr == sr) & (tc == sc)).float() * float(h < self.H - 1)
++                current_q[:, :, a] = reward + V_next[tr, tc] + self.R_goal * reaches_goal
+ 
+             q_list[h] = current_q
+             pi_h    = policy[h]
+             entropy = -torch.sum(pi_h * torch.log(pi_h + 1e-9), dim=-1)
+             V_next  = torch.sum(pi_h * current_q, dim=-1) + self.tau * entropy
++            V_next  = V_next * self.sink_mask     # terminal: no value after arrival
+ 
+         return torch.stack(q_list)   # (H, rows, cols, actions)
+ 
+diff --git a/trainer/amid_trainer.py b/trainer/amid_trainer.py
+index 550c7ed..31569ad 100644
+--- a/trainer/amid_trainer.py
++++ b/trainer/amid_trainer.py
+@@ -28,9 +28,15 @@ class AMID_Trainer_MultiGroup:
+         theta[0, 2, 1] = -1.125
+         theta[0, 0, 3] = -1.125
+ 
+-        theta[0, 2, 4] = 25.0  # Stronger incentive at the sink
++        # No hand-placed sink bonus any more: the solver pays R_goal on arrival
++        # and removes arrived mass (sink_mask), so a theta at the sink would be inert.
+         return theta
+ 
++    def fraction_arrived(self, flows):
++        """Share of each group's mass that reached its sink within the horizon."""
++        return {k: 1.0 - (flows[k][-1].sum() / s.group.get("mass", 1.0)).item()
++                for k, s in enumerate(self.solvers)}
++
+     def _prepare_input(self):
+         """3*K channel grid image for all groups."""
+         env = self.env
+@@ -60,8 +66,8 @@ class AMID_Trainer_MultiGroup:
+             reward[2,3] = reward1[2,3]  # Incentivize the gap cell
+             reward += self.base_thetas[0]
+             reward += theta_leader[0]  # Add the learned incentive signal
+-            reward[2,4] = 0.0  
+-            
++            reward = reward * self.solvers[0].sink_mask  # no cost/reward after arrival
++
+             # Reward per cell: (congestion + signal + entropy)
+             # We multiply by density (final_flow) to get total reward for the population
+             step_reward = torch.sum(final_flows[h,:,:] * (reward))
+@@ -91,7 +97,7 @@ class AMID_Trainer_MultiGroup:
+             reward[2,3] = reward1[2,3]  # Incentivize the gap cell
+             reward += self.base_thetas[0]
+             reward += theta_leader[0]  # Add the learned incentive signal
+-            reward[2,4] = 0.0  
++            reward = reward * self.solvers[0].sink_mask  # no cost/reward after arrival
+ 
+             step_reward = torch.sum(final_flows[h,:,:] * (reward))
+             total_social_reward += step_reward 
+@@ -223,7 +229,7 @@ class AMID_Trainer_MultiGroup:
+         exp = compute_exploitability_multigroup(
+             self.solvers, policies, flows, self.base_thetas
+         )
+-        print("exploitability:", exp)
++        print("exploitability:", exp, "| fraction_arrived:", self.fraction_arrived(flows))
+ 
+         s_t = self.amid_gradient(all_zetas, final_flows, theta_d)
+ 
+-- 
+2.43.0
+

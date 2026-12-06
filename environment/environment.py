@@ -117,18 +117,29 @@ class GraphWorldMFG_MultiGroup:
         "mass"   : float
     adjacency_matrix: numpy array or tensor of shape (N, N)
     """
-    def __init__(self, num_nodes, groups, adjacency_matrix, device="cpu"):
+    def __init__(self, num_nodes, groups, adjacency_matrix, device="cpu", allow_waiting=True):
         self.N = num_nodes
         self.K = len(groups)
         self.groups = groups
         self.device = device
-        
+        self.allow_waiting = allow_waiting
+
         # Symmetrize or ensure tensor format for adjacency
         A = torch.tensor(adjacency_matrix, dtype=torch.float32, device=device)
-        
+
         # Mask Matrix M = A + I_N (Allowing valid moves + self-loops)
         self.M = (A + torch.eye(self.N, device=device)).bool().float()
-        
+
+        # No waiting: drivers must move every step, so self-loops stay only at the sinks
+        if not allow_waiting:
+            sinks = {g["sink"] for g in groups}
+            for i in range(self.N):
+                if i not in sinks:
+                    self.M[i, i] = 0.0
+            stuck = [i for i in range(self.N) if self.M[i].sum() == 0]
+            if stuck:
+                raise ValueError(f"allow_waiting=False leaves nodes {stuck} with no outgoing edge")
+
         # Precompute log-mask: 0 for valid links, -inf for blocked links
         self.log_M = torch.zeros_like(self.M)
         self.log_M[self.M == 0] = float('-inf')
@@ -150,7 +161,7 @@ class GraphWorldMFG_MultiGroup:
         # ------------------------------------------------------------
 
         # remove self-loops cleanly
-        adj_np = self.M.detach().cpu().numpy() - np.eye(self.N)
+        adj_np = self.M.detach().cpu().numpy() * (1 - np.eye(self.N))   # also correct when M has no self-loops
 
         # FIX: transpose graph to match "node → sink" semantics
         graph = sp.csr_matrix(adj_np.T)

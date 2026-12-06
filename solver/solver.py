@@ -102,7 +102,8 @@ class PMFG_OMD_Solver_MultiGroup:
 
 
 class GraphMFG_OMD_EdgeSolver_MultiGroup:
-    def __init__(self, env, group_idx, eta=0.1, tau=0.01, T=100, alpha=1.0, H=8):
+    def __init__(self, env, group_idx, eta=0.1, tau=0.01, T=100, alpha=1.0, H=8,
+                 R_goal=25.0, absorbing_sink=True, step_cost=0.0, static_congestion=False):
         self.env = env
         self.k = group_idx
         self.group = env.groups[group_idx]
@@ -121,8 +122,38 @@ class GraphMFG_OMD_EdgeSolver_MultiGroup:
             sink_idx = self.env.groups[k]["sink"]
             self.base_thetas[k, sink_idx, sink_idx] = 0.0  # No congestion cost at the sink
 
+        # Absorbing sink: drivers leave the network when they arrive and collect
+        # R_goal once, on the edge that brings them in.
+        # absorbing_sink=False gives back the old behaviour (mass parked at the sink).
+        self.sink = self.group["sink"]
+        self.absorbing_sink = absorbing_sink
+        self.R_goal = float(R_goal) if absorbing_sink else 0.0
+
+        self.sink_mask = torch.ones(self.N, device=self.device)
+        if absorbing_sink:
+            self.sink_mask[self.sink] = 0.0
+
+        # reaches_goal[i, j] = 1 if edge i -> j ends at this group's sink
+        self.reaches_goal = torch.zeros((self.N, self.N), device=self.device)
+        self.reaches_goal[:, self.sink] = 1.0
+
+        # Optional time cost: every driver not yet at the sink pays step_cost per step
+        # (waiting on a self-loop included). Without it, waiting at the source is free once
+        # the sink is absorbing. step_cost=4 matches the old +4/step sink self-loop bonus.
+        self.step_cost = float(step_cost)
+        self.on_road = torch.ones((self.N, self.N), device=self.device)
+        self.on_road[self.sink, :] = 0.0
+
+        # static_congestion=True: an edge is congested by ALL drivers that use it during the
+        # horizon, whatever step they use it at (classic static Braess). With per-step congestion
+        # the 3-step middle route reaches 2->3 one step later and never shares it with 0->2->3.
+        self.static_congestion = static_congestion
+
         # Strategy matrix: (H, Nodes_From, Nodes_To)
         self.zeta = torch.zeros((H, self.N, self.N), device=self.device)
+
+    def reset_zetas(self):
+        self.zeta = torch.zeros((self.H, self.N, self.N), device=self.device)
 
     def get_policy(self, zeta):
         return F.softmax(zeta + self.env.log_M, dim=-1)
@@ -138,6 +169,7 @@ class GraphMFG_OMD_EdgeSolver_MultiGroup:
 
         for h in range(self.H - 1):
             next_L = torch.matmul(policy[h].t(), all_L[h])
+            next_L = next_L * self.sink_mask      # episode ends: remove arrived drivers
             all_L.append(next_L)
 
         return torch.stack(all_L)  # (H, N)
@@ -157,15 +189,11 @@ class GraphMFG_OMD_EdgeSolver_MultiGroup:
         V_next = torch.zeros(self.N, device=self.device)
         ones_N = torch.ones(self.N, device=self.device)
 
+        E_cong = self.congestion_traffic(E_total_all_groups)   # (H, N, N)
+
         for h in reversed(range(self.H)):
-            # 1. Isolate global edge traffic for this specific time step h
-            E_total_h = E_total_all_groups[h]  # Shape: (N, N)
-
-            E_total_final = torch.zeros_like(E_total_h)
-            E_total_final[0,1] = E_total_h[0,1]
-            E_total_final[2,3] = E_total_h[2,3]
-
-            R_edge = self.base_thetas[self.k] - self.alpha * E_total_final + theta 
+            # 1. Edge reward at step h, including R_goal on edges into the sink
+            R_edge = self._edge_reward(E_cong[h], theta)
 
             # 3. Dynamic programming addition: Q_ij = R_ij + V_j
             current_q = R_edge + torch.outer(ones_N, V_next)
@@ -181,9 +209,54 @@ class GraphMFG_OMD_EdgeSolver_MultiGroup:
             # Contract expected Q values along columns and add exploratory entropy
             expected_q = torch.diagonal(torch.matmul(pi_h, current_q.t()))
             V_next = expected_q + self.tau * entropy
-            
+            V_next = V_next * self.sink_mask      # terminal: no value after arrival
 
         return torch.stack(q_list)  # Dimensions: (H, N, N)
+
+    def congestion_traffic(self, E_total_all_groups):
+        """Edge traffic that sets the congestion felt at each step, shape (H, N, N)."""
+        if self.static_congestion:
+            return E_total_all_groups.sum(dim=0, keepdim=True).expand_as(E_total_all_groups)
+        return E_total_all_groups
+
+    def _edge_reward(self, E_total_h, theta):
+        """R_ij at one step: base + Braess congestion on (0,1),(2,3) + leader theta + R_goal into sink - step cost."""
+        E_total_final = torch.zeros_like(E_total_h)
+        E_total_final[0,1] = E_total_h[0,1]
+        E_total_final[2,3] = E_total_h[2,3]
+
+        R_edge = self.base_thetas[self.k] - self.alpha * E_total_final + theta
+        return R_edge + self.R_goal * self.reaches_goal - self.step_cost * self.on_road
+
+    # ── Diagnostics ───────────────────────────────────────────
+    def arrival_profile(self, policy, flow):
+        """Mass entering the sink at each step h, shape (H,). Sum = fraction arrived (x mass)."""
+        E = self.compute_edge_traffic(policy, flow)                  # (H, N, N)
+        into_sink = E[:, :, self.sink].sum(dim=-1)
+        return into_sink - E[:, self.sink, self.sink]                # do not count drivers parked at the sink
+
+    def compute_exploitability(self, E_total_all_groups, policy, theta):
+        """
+        V_br(0, source) - V_pi(0, source) with the edge traffic held fixed.
+        V_br is the entropy-regularised (soft) best response, so this is 0 at the regularised equilibrium.
+        """
+        src = self.group["source"]
+        with torch.no_grad():
+            V_pi = torch.zeros(self.N, device=self.device)
+            V_br = torch.zeros(self.N, device=self.device)
+            ones_N = torch.ones(self.N, device=self.device)
+            E_cong = self.congestion_traffic(E_total_all_groups)
+            for h in reversed(range(self.H)):
+                R_edge = self._edge_reward(E_cong[h], theta)
+
+                q_pi = (R_edge + torch.outer(ones_N, V_pi)) * self.env.M
+                pi_h = policy[h]
+                ent = -torch.sum(pi_h * torch.log(pi_h + 1e-9), dim=-1)
+                V_pi = (torch.sum(pi_h * q_pi, dim=-1) + self.tau * ent) * self.sink_mask
+
+                q_br = R_edge + torch.outer(ones_N, V_br) + self.env.log_M   # -inf on missing edges
+                V_br = self.tau * torch.logsumexp(q_br / self.tau, dim=-1) * self.sink_mask
+        return (V_br[src] - V_pi[src]).item()
 
     # Multi-Group Coordinate Solve function remains structurally the same, 
     # but it operates on optimized node matrices without flattening loops.
@@ -193,13 +266,14 @@ class GraphMFG_OMD_EdgeSolver_MultiGroup:
 # 3.  MULTI-GROUP COORDINATE SOLVE
 # ─────────────────────────────────────────────────────────────
 
-def solve_multigroup(solvers, theta_list, number_epochs = 200):
+def solve_multigroup(solvers, theta_list, number_epochs = 200, return_zetas=False, verbose=True):
     """
     Run T steps of joint OMD across all K groups.
     Returns:
         policies : list of (H, rows, cols, actions) tensors
         flows    : list of (H, rows, cols) tensors
         L_total  : (H, rows, cols) sum of all flows
+        all_zetas: (K, T+1, H, N, N) OMD iterates zeta_0..zeta_T, only if return_zetas=True (needed by AMID)
     """
     K = len(solvers)
 
@@ -209,9 +283,11 @@ def solve_multigroup(solvers, theta_list, number_epochs = 200):
 
     # Initialise policies from current zetas
     policies = [s.get_policy(s.zeta) for s in solvers]
+    zeta_histories = [[s.zeta.detach()] for s in solvers] if return_zetas else None
 
     T = number_epochs
-    print(f"Running multi-group OMD for T={T} steps...")
+    if verbose:
+        print(f"Running multi-group OMD for T={T} steps...")
     for t in range(T):
         # Forward: each group computes its own flow
         flows = [s.compute_population_flow(policies[k])
@@ -243,14 +319,21 @@ def solve_multigroup(solvers, theta_list, number_epochs = 200):
                 (1 - solver.eta * solver.tau) * solver.zeta + solver.eta * q
             )
             new_policies.append(solver.get_policy(solver.zeta))
+            if return_zetas:
+                zeta_histories[k].append(solver.zeta.detach())
         policies = new_policies
 
-        if t == T - 1:
+        if verbose and t == T - 1:
             print(f"Step {t+1}/{T} completed. Final policies and flows computed.")
 
     # Final flows with converged policies
     flows   = [s.compute_population_flow(policies[k])
                for k, s in enumerate(solvers)]
     L_total = torch.stack(flows).sum(dim=0)
-    print("Multi-group OMD completed.")
+    if verbose:
+        print("Multi-group OMD completed.")
+
+    if return_zetas:
+        all_zetas = torch.stack([torch.stack(zh, dim=0) for zh in zeta_histories], dim=0)
+        return policies, flows, L_total, all_zetas
     return policies, flows, L_total
