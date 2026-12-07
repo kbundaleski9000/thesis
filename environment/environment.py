@@ -239,6 +239,7 @@ class GraphWorldMFG_MultiGroup:
         capacity[23, 20] = 0.013548
 
         capacity[23, 22] = 0.014083
+        capacity = capacity * getattr(self, "capacity_scale", 1.0)   # config: solver.capacity_scale
 
         
 
@@ -299,8 +300,11 @@ class GraphWorldMFG_MultiGroup:
                 W_parts[2, h] = W_toll
                 W_parts[3, h] = E_total_edges
 
+                # toll_in_travel_time=False: the toll is only a perceived cost in the drivers' Q-values,
+                # not physical delay (AMID formulation: theta enters the followers' reward only)
+                toll_delay = W_toll if getattr(self, "toll_in_travel_time", True) else 0.0
                 W_cong_history[h] = torch.clamp(
-                    W_congestion + W_freeflow + W_toll, min=0.0, max=float(W_max)
+                    W_congestion + W_freeflow + toll_delay, min=0.0, max=float(W_max)
                 )
 
 

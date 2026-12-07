@@ -6,14 +6,15 @@ from leader.leadernet import GraphLeaderIncentiveNet, GraphLeaderIncentiveNetCNN
 from solver.solver import solve_multigroup
 
 class GraphEdgeMFG_Trainer:
-    def __init__(self, env, solvers, leader_lr=0.01, OMDsteps = 50):
+    def __init__(self, env, solvers, leader_lr=0.01, OMDsteps = 50, toll_scale=5.0, init_bias=-4.0):
         self.env = env
         self.solvers = solvers
         self.H = solvers[0].H
         self.initial_zetas = [s.zeta.clone() for s in solvers]
 
         # Initialize Leader Network mapping historical edge traffic flows
-        self.leader_nets = GraphLeaderIncentiveNetCNNGNN(env.N, env.K, env.H).to(env.device)
+        self.leader_nets = GraphLeaderIncentiveNetCNNGNN(env.N, env.K, env.H, toll_scale=toll_scale,
+                                                         init_bias=init_bias).to(env.device)
         self.optimizer = optim.Adam(self.leader_nets.parameters(), lr=leader_lr)
         self.OMDsteps = OMDsteps
         # adj is already {0, 1} -- no normalization needed.
@@ -344,7 +345,9 @@ class GraphEdgeMFG_Trainer:
         )
 
         loss_G = self.compute_social_loss(node_mass, W_cong_history)
-        grad_theta = torch.autograd.grad(outputs=loss_G, inputs=theta_target)[0]
+        if not loss_G.requires_grad:               # toll_in_travel_time=False: theta has no direct effect
+            return torch.zeros_like(theta_target)
+        grad_theta = torch.autograd.grad(outputs=loss_G, inputs=theta_target, allow_unused=True)[0]
 
         if grad_theta is None:                     # theta no longer touches physical dynamics
             grad_theta = torch.zeros_like(theta_target)
@@ -354,7 +357,7 @@ class GraphEdgeMFG_Trainer:
     def compute_exact_vjp_zeta(self, a_t, zeta_t, theta_leader_val):
         zeta_target = zeta_t.detach().clone().requires_grad_(True)
         _, _, _, _, W_cong_sim, W_parts = self.env.simulate_forward_with_policy(
-            zeta=zeta_target, theta_leader=theta_leader_val
+            zeta=zeta_target, theta_leader=theta_leader_val, W_max=100   # fix: defaulted to W_max=15
         )
         q_outputs = batched_compute_q_values(self.solvers, zeta_target, W_cong_sim, W_max=100, theta_leader=theta_leader_val)
         vjp = torch.autograd.grad(outputs=q_outputs, inputs=zeta_target, grad_outputs=a_t, retain_graph=False)[0]
@@ -370,6 +373,37 @@ class GraphEdgeMFG_Trainer:
         vjp = torch.autograd.grad(outputs=q_outputs, inputs=theta_target, grad_outputs=a_t, retain_graph=False)[0]
         return vjp.detach()
         
+
+    def compute_exact_vjp_both(self, a_t, zeta_t, theta_leader):
+        """a_t . dQ/dzeta and a_t . dQ/dtheta at (zeta_t, theta) in ONE forward + backward pass."""
+        zeta_target = zeta_t.detach().clone().requires_grad_(True)
+        theta_target = theta_leader.detach().clone().requires_grad_(True)
+        _, _, _, _, W_cong_sim, _ = self.env.simulate_forward_with_policy(
+            zeta=zeta_target, theta_leader=theta_target, W_max=100)
+        q_outputs = batched_compute_q_values(self.solvers, zeta_target, W_cong_sim, W_max=100, theta_leader=theta_target)
+        vjp_zeta, vjp_theta = torch.autograd.grad(outputs=q_outputs, inputs=(zeta_target, theta_target),
+                                                  grad_outputs=a_t, allow_unused=True)
+        if vjp_theta is None:
+            vjp_theta = torch.zeros_like(theta_target)
+        return vjp_zeta.detach(), vjp_theta.detach()
+
+    def amid_gradient(self, zeta_history, theta_leader, T_steps):
+        """
+        dG/dtheta for zeta_{t+1} = (1 - eta*tau) zeta_t + eta Q(zeta_t, theta), G = social loss at zeta_T.
+        zeta_history[t] holds zeta_{t+1} (after update t); zeta_0 = self.initial_zetas (train_step resets to it).
+        The VJPs are taken at the PRE-update iterate zeta_t (fix: was zeta_history[t] = zeta_{t+1}).
+        """
+        s_adjoint = self.compute_loss_derivative_wrt_theta_direct(zeta_history[T_steps - 1], theta_leader)
+        a_adjoint = self.compute_loss_derivative_wrt_zeta(zeta_history[T_steps - 1], theta_leader)
+        eta = self.solvers[0].eta
+        tau = self.solvers[0].tau
+        zeta_0 = torch.stack(self.initial_zetas, dim=0)
+        for t in reversed(range(T_steps)):
+            zetas_t = zeta_history[t - 1] if t > 0 else zeta_0
+            vjp_zeta, vjp_theta = self.compute_exact_vjp_both(a_adjoint, zetas_t, theta_leader)
+            s_adjoint = s_adjoint + eta * vjp_theta
+            a_adjoint = (1 - eta * tau) * a_adjoint + eta * vjp_zeta
+        return s_adjoint
 
     def train_step(self, final_flows, W_cong_history, iteration):
         self.optimizer.zero_grad()
@@ -410,26 +444,7 @@ class GraphEdgeMFG_Trainer:
         parts = [( (W_parts[i]/tot) * occ * adj).sum() for i in range(3)]
         print(parts, sum(parts), occ.sum(), social_loss)
 
-        s_adjoint = self.compute_loss_derivative_wrt_theta_direct(
-            zeta_history[T_steps - 1], theta_leader
-        )   # fixed: direct (N,N) assignment, no per-group loop, no positional-arg bug
-
-        a_adjoint = self.compute_loss_derivative_wrt_zeta(
-            zeta_history[T_steps - 1], theta_leader
-        )   # fixed: direct (K,H,N,N) assignment, no per-group loop, no positional-arg bug
-
-        eta = self.solvers[0].eta
-        tau = self.solvers[0].tau
-
-        for t in reversed(range(T_steps)):
-            zetas_t = zeta_history[t]
-
-            vjp_zeta  = self.compute_exact_vjp_zeta(a_adjoint, zetas_t, theta_leader.detach())
-            vjp_theta = self.compute_exact_vjp_theta(a_adjoint, zetas_t, theta_leader)
-
-            s_adjoint += eta * vjp_theta
-
-            a_adjoint = (1 - eta * tau) * a_adjoint + eta * vjp_zeta
+        s_adjoint = self.amid_gradient(zeta_history, theta_leader.detach(), T_steps)
 
         loss_surrogate = torch.sum(theta_leader * s_adjoint.detach())
         loss_surrogate.backward()

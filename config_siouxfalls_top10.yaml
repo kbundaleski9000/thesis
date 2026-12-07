@@ -1,0 +1,117 @@
+# Sioux Falls, top-10 OD pairs by demand.
+# Network Topology Definition (Sioux Falls Network: 24 Nodes)
+graph:
+  num_nodes: 24
+  adjacency_matrix:
+
+    # Node 1       #5             #10           #15            #20
+    - [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 2
+    - [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 3
+    - [1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 4
+    - [0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 5
+    - [0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 6
+    - [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 7
+    - [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+    # Node 8
+    - [0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 9
+    - [0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 10
+    - [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0] # FIX: added [16]=1, [20]=1
+    # Node 11
+    - [0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 12
+    - [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 13
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    # Node 14
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+    # Node 15
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0]
+    # Node 16
+    - [0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0]
+    # Node 17
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0]
+    # Node 18
+    - [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0]
+    # Node 19
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0]
+    # Node 20
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0]
+    # Node 21
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1]
+    # Node 22
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0]
+    # Node 23
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1]
+    # Node 24
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0]
+
+
+# Sioux Falls, top-10 OD pairs by demand (static UE-SO gap 13.4% with BPR power 4).
+groups:
+  - source: 9
+    sink: 15
+    mass: 0.115486
+    label: OD 10 -> 16
+  - source: 15
+    sink: 9
+    mass: 0.115486
+    label: OD 16 -> 10
+  - source: 9
+    sink: 10
+    mass: 0.104987
+    label: OD 10 -> 11
+  - source: 9
+    sink: 14
+    mass: 0.104987
+    label: OD 10 -> 15
+  - source: 14
+    sink: 9
+    mass: 0.104987
+    label: OD 15 -> 10
+  - source: 9
+    sink: 16
+    mass: 0.102362
+    label: OD 10 -> 17
+  - source: 10
+    sink: 9
+    mass: 0.102362
+    label: OD 11 -> 10
+  - source: 16
+    sink: 9
+    mass: 0.102362
+    label: OD 17 -> 10
+  - source: 8
+    sink: 9
+    mass: 0.073491
+    label: OD 9 -> 10
+  - source: 9
+    sink: 8
+    mass: 0.073491
+    label: OD 10 -> 9
+
+trainer:
+  leader_lr: 0.001
+  num_epochs: 35
+  leader_loss_objective: "social_optimum"
+  OMDsteps: 125
+  toll_scale: 20.0          # max toll per edge (was 5.0); system-optimum tolls reach ~15 on this setup
+  leader_init_bias: -5.5    # sigmoid(-5.5) * 20 = 0.08 starting toll, close to the old 0.09
+
+solver:
+  eta: 0.05
+  tau: 0.02
+  T: 25
+  alpha: 1.0
+  H: 60
+  capacity_scale: 3.33        # capacity / 0.30: congestion level with the largest static UE-SO gap
+  toll_in_travel_time: false  # toll = perceived cost in the drivers' Q-values only, not physical delay
+
+device: "cpu"

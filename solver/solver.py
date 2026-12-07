@@ -232,6 +232,7 @@ def solve_multigroup(env, solvers, T=200, W_max=100, theta_leader=None, edge_cos
         capacity[23, 20] = 0.013548
 
         capacity[23, 22] = 0.014083
+        capacity = capacity * getattr(env, "capacity_scale", 1.0)   # config: solver.capacity_scale
 
 
     if cost_model == "bpr" and capacity is None:
@@ -297,8 +298,11 @@ def solve_multigroup(env, solvers, T=200, W_max=100, theta_leader=None, edge_cos
                 W_parts[2, h] = W_toll
                 W_parts[3, h] = E_total_edges
 
+                # toll_in_travel_time=False: the toll is only a perceived cost in the drivers' Q-values,
+                # not physical delay (AMID formulation: theta enters the followers' reward only)
+                toll_delay = W_toll if getattr(env, "toll_in_travel_time", True) else 0.0
                 W_cong_history[h] = torch.clamp(
-                    W_congestion + W_freeflow + W_toll, min=0.0, max=float(W_max)
+                    W_congestion + W_freeflow + toll_delay, min=0.0, max=float(W_max)
                 )
 
             delay = W_cong_history[h]  # (N,N)
@@ -447,6 +451,8 @@ def batched_backward_pass(solvers, W_cong_history, W_max, theta_leader):
         future_val = weight_floor.unsqueeze(0) * future_floor + weight_ceil.unsqueeze(0) * future_ceil  # (K,N,N)
 
         q_actions_full = arrived_cost_vec.unsqueeze(2) + future_val  # (K,N,N)
+        if not getattr(solvers[0].env, "toll_in_travel_time", True) and theta_leader is not None:
+            q_actions_full = q_actions_full - theta_leader.unsqueeze(0)   # toll as perceived cost (matches the AMID copy)
         q_actions = torch.where(valid_mask, q_actions_full, torch.full_like(q_actions_full, -1e6))
         q_safe = torch.where(q_actions <= -5e5, torch.zeros_like(q_actions), q_actions)
 
@@ -575,6 +581,8 @@ class GraphMFG_OMD_EdgeSolver_MultiGroup:
             # "if u == sink: skip the whole v-loop" behavior exactly (the original
             # never populates ANY q_actions[sink,v], even if sink has a self-loop edge).
             q_actions_full = arrived_cost_vec.unsqueeze(1) + future_val  # (N,N)
+            if not getattr(self.env, "toll_in_travel_time", True) and theta_leader is not None:
+                q_actions_full = q_actions_full - theta_leader
             valid_mask = adj.clone()
             valid_mask[sink, :] = False
             q_actions = torch.where(valid_mask, q_actions_full, torch.full_like(q_actions_full, -1e6))

@@ -127,11 +127,12 @@ class GraphLeaderIncentiveNetCNNGNN(nn.Module):
     sharing its head v. The mix is residual, so the conv path is preserved
     and the graph path is added rather than replacing it.
     """
-    def __init__(self, num_nodes, K, H):
+    def __init__(self, num_nodes, K, H, toll_scale=5.0, init_bias=-4.0):
         super().__init__()
         self.N = num_nodes
         self.K = K
         self.H = H
+        self.toll_scale = toll_scale     # max toll per edge: sigmoid(...) * toll_scale
 
         in_channels = H + 2
 
@@ -158,7 +159,7 @@ class GraphLeaderIncentiveNetCNNGNN(nn.Module):
         )
         self.out_layer = nn.Linear(1024, self.N * self.N)
         nn.init.normal_(self.out_layer.weight, mean=0.0, std=1e-3)
-        nn.init.constant_(self.out_layer.bias, -4.0)
+        nn.init.constant_(self.out_layer.bias, init_bias)
         self.activation = nn.Sigmoid()
 
     def _graph_mix(self, x, A, mix):
@@ -183,4 +184,4 @@ class GraphLeaderIncentiveNetCNNGNN(nn.Module):
 
         combined = torch.cat([x.flatten(), final_flows.flatten()], dim=0)
         out = self.out_layer(self.head(combined)).view(self.N, self.N)
-        return self.activation(out) * 5.0 
+        return self.activation(out) * self.toll_scale 
