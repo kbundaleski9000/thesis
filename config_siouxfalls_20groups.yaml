@@ -1,0 +1,159 @@
+# Sioux Falls, 20 groups spread over the whole network.
+# Network Topology Definition (Sioux Falls Network: 24 Nodes)
+graph:
+  num_nodes: 24
+  adjacency_matrix:
+
+    # Node 1       #5             #10           #15            #20
+    - [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 2
+    - [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 3
+    - [1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 4
+    - [0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 5
+    - [0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 6
+    - [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 7
+    - [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+    # Node 8
+    - [0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 9
+    - [0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 10
+    - [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0] # FIX: added [16]=1, [20]=1
+    # Node 11
+    - [0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 12
+    - [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    # Node 13
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    # Node 14
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+    # Node 15
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0]
+    # Node 16
+    - [0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0]
+    # Node 17
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0]
+    # Node 18
+    - [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0]
+    # Node 19
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0]
+    # Node 20
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0]
+    # Node 21
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1]
+    # Node 22
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0]
+    # Node 23
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1]
+    # Node 24
+    - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0]
+
+
+# Sioux Falls, 20 groups: 10 highest-demand OD pairs (around node 10) + 10 pairs chosen so routes reach every
+# part of the network (54 of 76 links on free-flow shortest paths). Each set carries half the total mass;
+# within a set, masses follow real demand. Static UE-SO gap 9.2% (BPR power 4) at capacity_scale 2.75.
+groups:
+  - source: 9
+    sink: 15
+    mass: 0.057743
+    label: OD 10 -> 16 (top demand)
+  - source: 15
+    sink: 9
+    mass: 0.057743
+    label: OD 16 -> 10 (top demand)
+  - source: 9
+    sink: 10
+    mass: 0.052493
+    label: OD 10 -> 11 (top demand)
+  - source: 9
+    sink: 14
+    mass: 0.052493
+    label: OD 10 -> 15 (top demand)
+  - source: 14
+    sink: 9
+    mass: 0.052493
+    label: OD 15 -> 10 (top demand)
+  - source: 9
+    sink: 16
+    mass: 0.051181
+    label: OD 10 -> 17 (top demand)
+  - source: 10
+    sink: 9
+    mass: 0.051181
+    label: OD 11 -> 10 (top demand)
+  - source: 16
+    sink: 9
+    mass: 0.051181
+    label: OD 17 -> 10 (top demand)
+  - source: 8
+    sink: 9
+    mass: 0.036745
+    label: OD 9 -> 10 (top demand)
+  - source: 9
+    sink: 8
+    mass: 0.036745
+    label: OD 10 -> 9 (top demand)
+  - source: 6
+    sink: 11
+    mass: 0.066038
+    label: OD 7 -> 12 (spread)
+  - source: 11
+    sink: 6
+    mass: 0.066038
+    label: OD 12 -> 7 (spread)
+  - source: 12
+    sink: 16
+    mass: 0.047170
+    label: OD 13 -> 17 (spread)
+  - source: 16
+    sink: 12
+    mass: 0.047170
+    label: OD 17 -> 13 (spread)
+  - source: 3
+    sink: 21
+    mass: 0.037736
+    label: OD 4 -> 22 (spread)
+  - source: 7
+    sink: 22
+    mass: 0.028302
+    label: OD 8 -> 23 (spread)
+  - source: 14
+    sink: 11
+    mass: 0.066038
+    label: OD 15 -> 12 (spread)
+  - source: 0
+    sink: 15
+    mass: 0.047170
+    label: OD 1 -> 16 (spread)
+  - source: 15
+    sink: 0
+    mass: 0.047170
+    label: OD 16 -> 1 (spread)
+  - source: 21
+    sink: 6
+    mass: 0.047170
+    label: OD 22 -> 7 (spread)
+
+trainer:
+  leader_lr: 0.001
+  num_epochs: 35
+  leader_loss_objective: "social_optimum"
+  OMDsteps: 125
+  toll_scale: 20.0          # max toll per edge (was 5.0); system-optimum tolls reach ~15 on this setup
+  leader_init_bias: -5.5    # sigmoid(-5.5) * 20 = 0.08 starting toll, close to the old 0.09
+
+solver:
+  eta: 0.05
+  tau: 0.02
+  T: 25
+  alpha: 1.0
+  H: 60
+  capacity_scale: 1.6         # checked in the dynamic model: trips ~1.9x free-flow, everyone arrives, no link at the 100-step cap
+  toll_in_travel_time: false  # toll = perceived cost in the drivers' Q-values only, not physical delay
+
+device: "cpu"

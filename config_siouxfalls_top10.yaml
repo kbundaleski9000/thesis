@@ -96,6 +96,7 @@ groups:
     sink: 8
     mass: 0.073491
     label: OD 10 -> 9
+  
 
 trainer:
   leader_lr: 0.001

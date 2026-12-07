@@ -56,13 +56,13 @@ groups:
   # O-D Pair 1: Node 1 -> Node 20
   - source: 0
     sink: 19
-    mass: 1.0
+    mass: 0.05
     label: "Group 1 (NW to SE)"
 
   # O-D Pair 2: Node 2 -> Node 21
   - source: 1
     sink: 12
-    mass: 1.0
+    mass: 0.05
     label: "Group 2 (Parallel Core)"
 
 
