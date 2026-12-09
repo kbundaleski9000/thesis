@@ -646,6 +646,10 @@ class GraphMFG_OMD_EdgeSolver_MultiGroup:
 
             qb_full = arrived_cost_vec.unsqueeze(1)  + fb
             qp_full = arrived_cost_vec.unsqueeze(1)  + fp
+            if not getattr(self.env, "toll_in_travel_time", True) and theta_leader is not None:
+                # tolls are part of the drivers' cost, so the best response must see them too
+                qb_full = qb_full - theta_leader
+                qp_full = qp_full - theta_leader
             qb = torch.where(adj, qb_full, torch.full_like(qb_full, float('-inf')))
             qp = torch.where(adj, qp_full, torch.full_like(qp_full, float('-inf')))
 
